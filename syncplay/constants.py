@@ -179,7 +179,9 @@ POTPLAYER_PATHS = [
     r"c:\program files\daum\potplayer\potplayermini64.exe",
     r"c:\program files\daum\potplayer\potplayer64.exe",
     r"c:\program files (x86)\daum\potplayer\potplayermini.exe",
-    r"c:\program files (x86)\daum\potplayer\potplayer.exe"
+    r"c:\program files (x86)\daum\potplayer\potplayer.exe",
+    r"c:\program files\potplayer\potplayermini64.exe",
+    r"c:\program files (x86)\potplayer\potplayermini.exe"
 ]
 POTPLAYER_EXECUTABLES = ["potplayermini64.exe", "potplayer64.exe", "potplayermini.exe", "potplayer.exe"]
 MPLAYER_PATHS = ["mplayer2", "mplayer"]

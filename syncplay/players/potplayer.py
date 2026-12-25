@@ -254,7 +254,7 @@ class PotPlayerApi(object):
         return self.command(self.POT_GET_TOTAL_TIME)
 
     def getSpeed(self):
-        return self.command(self.POT_GET_SPEED)
+        return self.command(self.POT_GET_SPEED) or 1000  # Versions without this message answer 0
 
     def getFilePath(self):
         return self._getString(self.POT_GET_PLAYFILE_NAME)
@@ -302,8 +302,10 @@ class PotPlayer(BasePlayer):
         self._openLock = threading.Lock()
         self._stopped = threading.Event()
         self._snapsToKeyframes = False  # PotPlayer's "Use keyframe to jump to a time" seems to be on
+        self._warnedAboutKeyframes = False
         self._commandSerial = 0  # bumped by every command we send, so polls started before it are dropped
         self._desiredPaused = None
+        self._pendingOpens = 0  # files we were asked to open that PotPlayer has not switched to yet
         self._resetFileState()
 
     @staticmethod
@@ -479,11 +481,11 @@ class PotPlayer(BasePlayer):
         target = self._seekTarget[0]
         self._seekTarget = None
         # Not a stale refresh, so this is where the seek landed: far from the target means a keyframe
-        if (
-            abs(rawPosition - target) > constants.POTPLAYER_SEEK_LANDING_MARGIN and not self._snapsToKeyframes
-            and target < self._duration - 2000
-        ):
-            self._snapsToKeyframes = True
+        if target >= self._duration - 2000:
+            return
+        self._snapsToKeyframes = abs(rawPosition - target) > constants.POTPLAYER_SEEK_LANDING_MARGIN
+        if self._snapsToKeyframes and not self._warnedAboutKeyframes:
+            self._warnedAboutKeyframes = True
             self.reactor.callFromThread(self._client.ui.showErrorMessage, getMessage("potplayer-keyframe-seek-warning"))
 
     def _onNewFile(self, api):
@@ -508,7 +510,7 @@ class PotPlayer(BasePlayer):
 
     def askForStatus(self):
         with self._lock:
-            loaded = self._fileLoaded
+            loaded = self._fileLoaded and not self._pendingOpens
             paused = self._status != PotPlayerApi.STATUS_PLAYING
             position = self._predictPosition(time.perf_counter()) / 1000.0
         if loaded:
@@ -592,6 +594,8 @@ class PotPlayer(BasePlayer):
             normedPath = os.path.normpath(filePath)
             if os.path.isfile(normedPath):
                 filePath = normedPath
+        with self._lock:
+            self._pendingOpens += 1
         threading.Thread(target=self._openFile, args=(filePath,), name="PotPlayer open file", daemon=True).start()
 
     def _openFile(self, filePath):
@@ -605,6 +609,8 @@ class PotPlayer(BasePlayer):
                 if not self._openInCurrentInstance(api, filePath):
                     self._openInNewInstance(filePath)
         finally:
+            with self._lock:
+                self._pendingOpens -= 1
             _releaseThreadReceiver()
 
     def _isPlayingPath(self, api, filePath):
