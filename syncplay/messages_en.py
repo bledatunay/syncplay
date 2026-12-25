@@ -137,7 +137,7 @@ en = {
     "mpc-be-version-insufficient-error": "MPC version not sufficient, please use `mpc-be` >= `{}`",
     "potplayer-launch-error": "Unable to start PotPlayer or find its window!",
     "potplayer-file-open-error": "PotPlayer could not open \"{}\"",
-    "potplayer-keyframe-seek-warning": "PotPlayer jumped to a keyframe instead of the exact time, which makes syncing less accurate. In PotPlayer, right-click the video and turn off \"Playback > Jump (to) > Use keyframe to jump to a time\".",
+    "potplayer-keyframe-seek-warning": "PotPlayer jumped to a keyframe instead of the exact time, which makes syncing less accurate. In PotPlayer, press F5, turn off \"Jump to keyframe\" in the time jump settings and press Apply.",
     "mpv-version-error": "Syncplay is not compatible with this version of mpv. Please use a different version of mpv (e.g. Git HEAD).",
     "mpv-failed-advice": "The reason mpv cannot start may be due to the use of unsupported command line arguments or an unsupported version of mpv.",
     "player-file-open-error": "Player failed opening file",

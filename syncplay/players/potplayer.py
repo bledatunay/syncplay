@@ -9,6 +9,7 @@ if not sys.platform.startswith("win"):
 
 import ctypes
 import ctypes.wintypes as wintypes
+import winreg
 
 from syncplay import constants, utils
 from syncplay.messages import getMessage
@@ -78,6 +79,7 @@ _user32.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
 _user32.MsgWaitForMultipleObjects.argtypes = [wintypes.DWORD, wintypes.LPVOID, wintypes.BOOL, wintypes.DWORD, wintypes.DWORD]
 _kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
 _kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+_kernel32.WritePrivateProfileStringW.argtypes = [wintypes.LPCWSTR] * 4
 _kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
 _kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
 _kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
@@ -311,6 +313,23 @@ class PotPlayerApi(object):
         _user32.PostMessageW(self.hwnd, _WM_CLOSE, 0, 0)
 
 
+def _turnOffKeyframeJumping(playerPath):
+    """PotPlayer jumps to the nearest earlier keyframe by default, often seconds away from the requested time.
+    It reads this setting when it starts, from an .ini next to a portable copy or else from the registry."""
+    name = os.path.splitext(os.path.basename(playerPath))[0]
+    iniPath = os.path.join(os.path.dirname(os.path.abspath(playerPath)), name + ".ini")
+    if os.path.isfile(iniPath):
+        return bool(_kernel32.WritePrivateProfileStringW("Settings", "PlayUseKeyFrame", "0", iniPath))
+    try:
+        with winreg.CreateKeyEx(
+            winreg.HKEY_CURRENT_USER, "Software\\DAUM\\{}\\Settings".format(name), 0, winreg.KEY_SET_VALUE
+        ) as key:
+            winreg.SetValueEx(key, "PlayUseKeyFrame", 0, winreg.REG_DWORD, 0)
+        return True
+    except OSError:
+        return False
+
+
 class PotPlayer(BasePlayer):
     speedSupported = True
     alertOSDSupported = False
@@ -331,7 +350,6 @@ class PotPlayer(BasePlayer):
         self._snapsToKeyframes = False  # PotPlayer's "Use keyframe to jump to a time" seems to be on
         self._warnedAboutKeyframes = False
         self._commandSerial = 0  # bumped by every command we send, so polls started before it are dropped
-        self._desiredPaused = None
         self._pendingOpens = 0  # files we were asked to open that PotPlayer has not switched to yet
         self._lastOpened = (None, 0.0)  # path and time of the last file handed to PotPlayer
         self._resetFileState()
@@ -346,6 +364,8 @@ class PotPlayer(BasePlayer):
         # Like MPC, block until the player is up so the client never syncs against a missing player.
         # Only skip `/new` when no other PotPlayer is open, so we never hijack the user's own player.
         newInstance = bool(PotPlayerApi.findWindows())
+        if not _turnOffKeyframeJumping(self._playerPath):
+            self._debug("Could not turn off keyframe jumping in PotPlayer")
         try:
             api = PotPlayerApi.launch(self._playerPath, self._args, filePath, newInstance)
         except (PotPlayerApi.NotRespondingError, OSError):
@@ -369,11 +389,14 @@ class PotPlayer(BasePlayer):
         self._title = None
         self._status = PotPlayerApi.STATUS_STOPPED
         self._rawPosition = None
+        self._rawPositionTime = 0.0  # when PotPlayer last refreshed the reported position
         self._anchorPosition = 0.0
         self._anchorTime = time.perf_counter()
         self._speed = 1000
         self._duration = 0
-        self._seekTarget = None
+        self._seekTarget = None  # (target, time, raw position and its time before the seek) until it lands
+        self._seekAgain = None
+        self._pauseCommand = None  # [paused, time, seen in effect, already repeated] until it has settled
         self._eofReported = False
         self._loadingSince = None  # a new file was detected but PotPlayer is still starting it
         self._loadingPosition = None
@@ -427,7 +450,7 @@ class PotPlayer(BasePlayer):
             duration, speed, title = self._duration, self._speed, self._title
         now = time.perf_counter()
         newFile = False
-        enforcePaused = None
+        enforcePaused = seekAgain = None
         with self._lock:
             if api is not self._api or serial != self._commandSerial:
                 return
@@ -440,27 +463,50 @@ class PotPlayer(BasePlayer):
             if title != self._title:
                 self._resetFileState()
                 self._title, self._status, self._speed, self._duration = title, status, speed, duration
-                self._rawPosition = rawPosition
+                self._rawPosition, self._rawPositionTime = rawPosition, now
                 self._setAnchor(rawPosition, now)
                 self._loadingSince, self._loadingPosition = now, rawPosition
             else:
                 self._duration = duration
+                if self._loadingSince is None:
+                    status, enforcePaused = self._settlePauseCommand(status, now)
                 self._updateClock(status, rawPosition, speed, now)
                 if self._loadingSince is not None:
                     if self._hasStartedPlayback(status, rawPosition, now):
                         self._loadingSince = None
                         newFile = True
-                elif (
-                    now < self._enforcePausedUntil and self._desiredPaused is not None
-                    and status in (PotPlayerApi.STATUS_PAUSED, PotPlayerApi.STATUS_PLAYING)
-                    and (status == PotPlayerApi.STATUS_PAUSED) != self._desiredPaused
-                ):
-                    enforcePaused = self._desiredPaused
+                seekAgain, self._seekAgain = self._seekAgain, None
         if newFile:
             self._onNewFile(api)
+        elif seekAgain is not None:
+            self.setPosition(seekAgain / 1000.0)
         elif enforcePaused is not None:
-            self._debug("PotPlayer changed play state while loading, setting paused={} again".format(enforcePaused))
-            self.setPaused(enforcePaused)
+            self._debug("PotPlayer did not keep the play state, setting paused={} again".format(enforcePaused))
+            self._applyPaused(enforcePaused, repeated=True)
+
+    def _settlePauseCommand(self, status, now):
+        """PotPlayer keeps reporting the old play state for up to half a second after a command.
+        Report the commanded state meanwhile, or the client takes the old one for the user pressing a button.
+        Returns the status to use and, if the command needs repeating, its value."""
+        if self._pauseCommand is None or status not in (PotPlayerApi.STATUS_PAUSED, PotPlayerApi.STATUS_PLAYING):
+            return status, None
+        paused, commandTime, seen, repeated = self._pauseCommand
+        elapsed = now - commandTime
+        commanded = PotPlayerApi.STATUS_PAUSED if paused else PotPlayerApi.STATUS_PLAYING
+        loading = now < self._enforcePausedUntil  # PotPlayer may still start playback by itself
+        if status == commanded:
+            self._pauseCommand[2] = True
+            if elapsed > constants.POTPLAYER_COMMAND_SETTLE_TIME and not loading:
+                self._pauseCommand = None
+            return status, None
+        if elapsed <= constants.POTPLAYER_COMMAND_SETTLE_TIME:
+            return commanded, None
+        if loading:
+            return commanded, paused
+        if seen or repeated:
+            self._pauseCommand = None  # it took effect and was changed since, or PotPlayer refuses it
+            return status, None
+        return commanded, paused
 
     def _hasStartedPlayback(self, status, rawPosition, now):
         # PotPlayer ignores commands (and may resume an old position) until playback has really started
@@ -474,50 +520,58 @@ class PotPlayer(BasePlayer):
     def _updateClock(self, status, rawPosition, speed, now):
         predicted = self._predictPosition(now)
         if status == PotPlayerApi.STATUS_ENDED:
-            # PotPlayer jumps back to 0 shortly after the end; keep reporting the end instead
-            self._status, self._rawPosition = status, rawPosition
-            self._setAnchor(self._duration, now)
+            # PotPlayer jumps back to 0 shortly after the end; keep reporting the end, or where we were told to go since
+            self._status, self._rawPosition, self._rawPositionTime = status, rawPosition, now
+            if self._seekTarget is None:
+                self._setAnchor(self._duration, now)
             if not self._eofReported:
                 self._eofReported = True
                 self.reactor.callFromThread(self._client.eofReportedByPlayer)
             return
         if self._status == PotPlayerApi.STATUS_ENDED:
             self._eofReported = False
-            predicted = rawPosition
+            if self._seekTarget is None:
+                predicted = rawPosition
+            else:
+                self._seekAgain = self._seekTarget[0]  # playback restarts from 0 after the end
         if status != self._status or speed != self._speed:
             self._setAnchor(predicted, now)
             self._status, self._speed = status, speed
-        if rawPosition != self._rawPosition:
-            self._rawPosition = rawPosition
-            if not self._isRefreshFromBeforeSeek(rawPosition, now):
-                self._checkSeekLanding(rawPosition)
-                self._setAnchor(rawPosition, now)
+            self._rawPositionTime = now  # no refresh happened while paused
+        refreshed = rawPosition != self._rawPosition
+        if refreshed:
+            self._rawPosition, self._rawPositionTime = rawPosition, now
+        if self._seekTarget is not None:
+            refreshed = self._hasSeekLanded(rawPosition, now)
+        if refreshed:
+            self._setAnchor(rawPosition, self._rawPositionTime)
 
-    def _isRefreshFromBeforeSeek(self, rawPosition, now):
-        # A periodic refresh racing our seek still carries the old timeline; don't take it as a user seek
-        if self._seekTarget is None:
-            return False
-        target, before, seekTime, wasPlaying = self._seekTarget
+    def _hasSeekLanded(self, rawPosition, now):
+        """Until our seek shows up, the reported time still follows the old position; ignore it,
+        so that it is not taken for a seek by the user."""
+        target, seekTime, oldRaw, oldRawTime = self._seekTarget
         elapsed = now - seekTime
-        if elapsed > constants.POTPLAYER_SEEK_SETTLE_TIME:
-            self._seekTarget = None
-            return False
-        oldTimeline = before + (elapsed * self._speed if wasPlaying else 0)
         margin = constants.POTPLAYER_SEEK_LANDING_MARGIN
-        return abs(rawPosition - oldTimeline) < margin and abs(rawPosition - target) > margin
-
-    def _checkSeekLanding(self, rawPosition):
-        if self._seekTarget is None:
-            return
-        target = self._seekTarget[0]
+        if target - margin <= rawPosition <= target + elapsed * self._speed + margin:
+            self._seekTarget = None
+            if abs(target - oldRaw) > constants.SEEK_THRESHOLD * 1000:
+                self._snapsToKeyframes = False
+            return rawPosition != oldRaw
+        if elapsed < constants.POTPLAYER_COMMAND_SETTLE_TIME:
+            return False
+        # The reported time is refreshed every ~500 ms, so on the old timeline it can lag by that much
+        lag = oldRaw + (now - oldRawTime) * self._speed - rawPosition
+        onOldTimeline = rawPosition == oldRaw or -margin < lag < 500 + margin
+        if onOldTimeline and elapsed < constants.POTPLAYER_SEEK_TIMEOUT:
+            return False
         self._seekTarget = None
-        # Not a stale refresh, so this is where the seek landed: far from the target means a keyframe
-        if target >= self._duration - 2000:
-            return
-        self._snapsToKeyframes = abs(rawPosition - target) > constants.POTPLAYER_SEEK_LANDING_MARGIN
-        if self._snapsToKeyframes and not self._warnedAboutKeyframes:
-            self._warnedAboutKeyframes = True
-            self.reactor.callFromThread(self._client.ui.showErrorMessage, getMessage("potplayer-keyframe-seek-warning"))
+        if margin < target - rawPosition < constants.POTPLAYER_MAX_KEYFRAME_INTERVAL and target < self._duration - 2000:
+            self._snapsToKeyframes = True
+            if not self._warnedAboutKeyframes:
+                self._warnedAboutKeyframes = True
+                self.reactor.callFromThread(
+                    self._client.ui.showErrorMessage, getMessage("potplayer-keyframe-seek-warning"))
+        return True
 
     def _onNewFile(self, api):
         try:
@@ -542,22 +596,31 @@ class PotPlayer(BasePlayer):
     def askForStatus(self):
         with self._lock:
             loaded = self._fileLoaded and not self._pendingOpens
+            now = time.perf_counter()
             paused = self._status != PotPlayerApi.STATUS_PLAYING
-            position = self._predictPosition(time.perf_counter()) / 1000.0
+            if self._status == PotPlayerApi.STATUS_ENDED and self._pauseCommand is not None:
+                wantsPause, commandTime = self._pauseCommand[:2]
+                if not wantsPause and now - commandTime <= constants.POTPLAYER_COMMAND_SETTLE_TIME:
+                    paused = False  # about to play again
+            position = self._predictPosition(now) / 1000.0
         if loaded:
             self._client.updatePlayerStatus(paused, position)
         else:
             self._client.updatePlayerStatus(self._client.getGlobalPaused(), self._client.getGlobalPosition())
 
     def setPaused(self, value):
+        self._applyPaused(value, repeated=False)
+
+    def _applyPaused(self, value, repeated):
         with self._lock:
             api = self._api
             if api is None:
                 return
             self._commandSerial += 1
-            self._desiredPaused = value
             now = time.perf_counter()
+            self._pauseCommand = [value, now, False, repeated]
             self._setAnchor(self._predictPosition(now), now)
+            self._rawPositionTime = now
             if self._status != PotPlayerApi.STATUS_ENDED:
                 self._status = PotPlayerApi.STATUS_PAUSED if value else PotPlayerApi.STATUS_PLAYING
         self._sendCommand(api.pause if value else api.play)
@@ -574,7 +637,8 @@ class PotPlayer(BasePlayer):
             if self._snapsToKeyframes and abs(target - before) < constants.SEEK_THRESHOLD * 1000:
                 # A small correction would land on an earlier keyframe and look like a new seek to everyone
                 return
-            self._seekTarget = (target, before, now, self._status == PotPlayerApi.STATUS_PLAYING)
+            if self._rawPosition is not None:
+                self._seekTarget = (target, now, self._rawPosition, self._rawPositionTime)
             self._setAnchor(target, now)
         self._sendCommand(lambda: api.seekMs(target))
 
@@ -586,6 +650,7 @@ class PotPlayer(BasePlayer):
             self._commandSerial += 1
             now = time.perf_counter()
             self._setAnchor(self._predictPosition(now), now)
+            self._rawPositionTime = now
             self._speed = int(round(value * 1000))
         self._sendCommand(lambda: api.setSpeed(value))
 
@@ -703,6 +768,7 @@ class PotPlayer(BasePlayer):
 
     def _openInNewInstance(self, filePath):
         try:
+            _turnOffKeyframeJumping(self._playerPath)
             newApi = PotPlayerApi.launch(self._playerPath, self._args, filePath, newInstance=True)
         except (PotPlayerApi.NotRespondingError, OSError):
             self.reactor.callFromThread(
