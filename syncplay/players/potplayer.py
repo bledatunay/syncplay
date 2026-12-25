@@ -25,7 +25,9 @@ _WNDPROC = ctypes.WINFUNCTYPE(_LRESULT, wintypes.HWND, wintypes.UINT, _WPARAM, _
 
 _WM_CLOSE = 0x0010
 _WM_COPYDATA = 0x004A
+_WM_DROPFILES = 0x0233
 _WM_USER = 0x0400
+_GHND_SHARE = 0x2042  # GMEM_MOVEABLE | GMEM_ZEROINIT | GMEM_DDESHARE
 _SMTO_ABORTIFHUNG = 0x0002
 _PM_REMOVE = 0x0001
 _QS_ALLINPUT = 0x04FF
@@ -35,6 +37,10 @@ _HWND_MESSAGE = wintypes.HWND(-3)
 
 class _COPYDATASTRUCT(ctypes.Structure):
     _fields_ = [("dwData", ctypes.c_size_t), ("cbData", wintypes.DWORD), ("lpData", ctypes.c_void_p)]
+
+
+class _DROPFILES(ctypes.Structure):
+    _fields_ = [("pFiles", wintypes.DWORD), ("pt", wintypes.POINT), ("fNC", wintypes.BOOL), ("fWide", wintypes.BOOL)]
 
 
 class _WNDCLASSW(ctypes.Structure):
@@ -72,6 +78,13 @@ _user32.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
 _user32.MsgWaitForMultipleObjects.argtypes = [wintypes.DWORD, wintypes.LPVOID, wintypes.BOOL, wintypes.DWORD, wintypes.DWORD]
 _kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
 _kernel32.GetModuleHandleW.restype = wintypes.HMODULE
+_kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+_kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+_kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+_kernel32.GlobalLock.restype = wintypes.LPVOID
+_kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+_kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+_kernel32.GlobalFree.restype = wintypes.HGLOBAL
 
 
 def _windowPid(hwnd):
@@ -280,6 +293,20 @@ class PotPlayerApi(object):
     def showMessage(self, text):
         self._sendString(self.POT_SET_SHOW_MESSAGE, text)
 
+    def dropFile(self, path):
+        """Open a local file in this window, as if it had been dragged onto it."""
+        header = _DROPFILES(pFiles=ctypes.sizeof(_DROPFILES), fWide=True)
+        data = bytes(header) + (path + "\0\0").encode("utf-16-le")
+        handle = _kernel32.GlobalAlloc(_GHND_SHARE, len(data))
+        if not handle:
+            return False
+        ctypes.memmove(_kernel32.GlobalLock(handle), data, len(data))
+        _kernel32.GlobalUnlock(handle)
+        if not _user32.PostMessageW(self.hwnd, _WM_DROPFILES, handle, 0):
+            _kernel32.GlobalFree(handle)  # otherwise the receiving window frees it
+            return False
+        return True
+
     def close(self):
         _user32.PostMessageW(self.hwnd, _WM_CLOSE, 0, 0)
 
@@ -406,6 +433,8 @@ class PotPlayer(BasePlayer):
                 if self._title is not None:
                     self._resetFileState()
                 return
+            if status == PotPlayerApi.STATUS_ENDED and (title != self._title or self._loadingSince is not None):
+                return  # also reported for a moment while a new file loads, which is not the end of a file
             if title != self._title:
                 self._resetFileState()
                 self._title, self._status, self._speed, self._duration = title, status, speed, duration
@@ -606,7 +635,10 @@ class PotPlayer(BasePlayer):
                     return
                 if self._isPlayingPath(api, filePath):
                     return  # already open; the client rewinds it itself
-                if not self._openInCurrentInstance(api, filePath):
+                if self._openByDropping(api, filePath) or self._openInCurrentInstance(api, filePath):
+                    with self._lock:
+                        self._resetFileState()
+                else:
                     self._openInNewInstance(filePath)
         finally:
             with self._lock:
@@ -616,28 +648,45 @@ class PotPlayer(BasePlayer):
     def _isPlayingPath(self, api, filePath):
         try:
             # An empty PotPlayer still reports the last file it played, so check something is open first
-            if api.getDurationMs() <= 0 or not api.getTitle():
-                return False
-            currentPath = api.getFilePath()
+            return api.getDurationMs() > 0 and bool(api.getTitle()) and self._isSamePath(api.getFilePath(), filePath)
         except PotPlayerApi.NotRespondingError:
             return False
-        if utils.isURL(filePath):
-            return currentPath == filePath
-        return os.path.normcase(os.path.normpath(currentPath)) == os.path.normcase(filePath)
+
+    @staticmethod
+    def _isSamePath(first, second):
+        if utils.isURL(first) or utils.isURL(second):
+            return first == second
+        return os.path.normcase(os.path.normpath(first)) == os.path.normcase(os.path.normpath(second))
+
+    def _waitForPath(self, api, filePath, timeout):
+        # Compare paths, not window titles: files in different folders can share a name
+        deadline = time.time() + timeout
+        while time.time() < deadline and not self._stopped.is_set():
+            try:
+                if self._isSamePath(api.getFilePath(), filePath):
+                    return True
+            except PotPlayerApi.NotRespondingError:
+                pass  # busy loading
+            time.sleep(0.05)
+        return False
+
+    def _openByDropping(self, api, filePath):
+        """Works for every PotPlayer window, also with other instances open, but only for local files."""
+        if utils.isURL(filePath) or not os.path.isfile(filePath) or not api.dropFile(os.path.abspath(filePath)):
+            return False
+        opened = self._waitForPath(api, os.path.abspath(filePath), constants.POTPLAYER_DROP_FILE_TIMEOUT)
+        self._debug("PotPlayer {} dropped file {}".format("opened" if opened else "did not open", filePath))
+        return opened
 
     def _openInCurrentInstance(self, api, filePath):
         """Hand the file to our own window with `/current`. Only safe when ours is the only PotPlayer
         window and was not started with `/new` (such instances never accept `/current`)."""
         if api.newInstance or PotPlayerApi.findWindows() != [api.hwnd]:
             return False
-        previousTitle = api.getTitle()
         helper = subprocess.Popen([self._playerPath, filePath, "/current"])
-        deadline = time.time() + constants.POTPLAYER_OPEN_FILE_TIMEOUT
-        while time.time() < deadline:
-            if api.getTitle() not in (previousTitle, ""):
-                self._debug("PotPlayer opened {} in the same window".format(filePath))
-                return True
-            time.sleep(0.05)
+        if self._waitForPath(api, filePath, constants.POTPLAYER_OPEN_FILE_TIMEOUT):
+            self._debug("PotPlayer opened {} in the same window".format(filePath))
+            return True
         if helper.poll() is None:
             helper.kill()
         self._debug("PotPlayer did not take {} with /current, starting a new window".format(filePath))
