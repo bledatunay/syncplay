@@ -333,6 +333,7 @@ class PotPlayer(BasePlayer):
         self._commandSerial = 0  # bumped by every command we send, so polls started before it are dropped
         self._desiredPaused = None
         self._pendingOpens = 0  # files we were asked to open that PotPlayer has not switched to yet
+        self._lastOpened = (None, 0.0)  # path and time of the last file handed to PotPlayer
         self._resetFileState()
 
     @staticmethod
@@ -353,6 +354,7 @@ class PotPlayer(BasePlayer):
             return
         with self._lock:
             self._api = api
+            self._lastOpened = (filePath, time.time())
         self._debug("PotPlayer started (pid {}, {})".format(api.pid, "/new" if newInstance else "accepts /current"))
         self._client.initPlayer(self)
         threading.Thread(target=self._pollLoop, name="PotPlayer", daemon=True).start()
@@ -635,6 +637,13 @@ class PotPlayer(BasePlayer):
                     return
                 if self._isPlayingPath(api, filePath):
                     return  # already open; the client rewinds it itself
+                lastPath, lastTime = self._lastOpened
+                if (
+                    lastPath and not self._fileLoaded and self._isSamePath(lastPath, filePath)
+                    and time.time() - lastTime < constants.POTPLAYER_DROP_FILE_TIMEOUT
+                ):
+                    return  # still loading; the client asks for the first file more than once at startup
+                self._lastOpened = (filePath, time.time())
                 if self._openByDropping(api, filePath) or self._openInCurrentInstance(api, filePath):
                     with self._lock:
                         self._resetFileState()
