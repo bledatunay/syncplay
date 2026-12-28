@@ -29,7 +29,7 @@ MPLAYER_OSD_LEVEL = 1
 UI_TIME_FORMAT = "[%X] "
 CONFIG_NAMES = [".syncplay", "syncplay.ini"]  # Syncplay searches first to last
 DEFAULT_CONFIG_NAME = "syncplay.ini"
-RECENT_CLIENT_THRESHOLD = "1.7.5"  # This and higher considered 'recent' clients (no warnings)
+RECENT_CLIENT_THRESHOLD = "1.7.6"  # This and higher considered 'recent' clients (no warnings)
 MUSIC_FORMATS = [".mp3", ".m4a", ".m4p", ".wav", ".aiff", ".r", ".ogg", ".flac"] # ALL LOWER CASE!
 WARN_OLD_CLIENTS = True  # Use MOTD to inform old clients to upgrade
 LIST_RELATIVE_CONFIGS = True  # Print list of relative configs loaded
@@ -175,6 +175,15 @@ MPC_BE_PATHS = [
     r"c:\program files\mpc-be\mpc-be64.exe",
     r"c:\program files\mpc-be\mpc-be.exe"
 ]
+POTPLAYER_PATHS = [
+    r"c:\program files\daum\potplayer\potplayermini64.exe",
+    r"c:\program files\daum\potplayer\potplayer64.exe",
+    r"c:\program files (x86)\daum\potplayer\potplayermini.exe",
+    r"c:\program files (x86)\daum\potplayer\potplayer.exe",
+    r"c:\program files\potplayer\potplayermini64.exe",
+    r"c:\program files (x86)\potplayer\potplayermini.exe"
+]
+POTPLAYER_EXECUTABLES = ["potplayermini64.exe", "potplayer64.exe", "potplayermini.exe", "potplayer.exe"]
 MPLAYER_PATHS = ["mplayer2", "mplayer"]
 MPV_PATHS = ["mpv", "/opt/mpv/mpv", r"c:\program files\mpv\mpv.exe", r"c:\program files\mpv-player\mpv.exe",
              r"c:\program Files (x86)\mpv\mpv.exe", r"c:\program Files (x86)\mpv-player\mpv.exe",
@@ -209,6 +218,7 @@ MEMENTO_ICONPATH = "memento.png"
 MPC_ICONPATH = "mpc-hc.png"
 MPC64_ICONPATH = "mpc-hc64.png"
 MPC_BE_ICONPATH = "mpc-be.png"
+POTPLAYER_ICONPATH = "potplayer.png"
 
 MPV_ERROR_MESSAGES_TO_REPEAT = ['[ytdl_hook] Your version of youtube-dl is too old', '[ytdl_hook] youtube-dl failed', 'Failed to recognize file format.', '[syncplayintf] Lua error']
 
@@ -220,6 +230,18 @@ MPC_LOCK_WAIT_TIME = 0.2
 MPC_RETRY_WAIT_TIME = 0.01
 MPC_MAX_RETRIES = 30
 MPC_PAUSE_TOGGLE_DELAY = 0.05
+POTPLAYER_OPEN_MAX_WAIT_TIME = 15
+POTPLAYER_OPEN_FILE_TIMEOUT = 10
+POTPLAYER_DROP_FILE_TIMEOUT = 5
+POTPLAYER_COMMAND_TIMEOUT = 1000  # Milliseconds
+POTPLAYER_POLL_INTERVAL = 0.005
+POTPLAYER_FULL_POLL_EVERY = 10  # Title, duration and speed are read on every Nth poll only
+POTPLAYER_COMMAND_SETTLE_TIME = 0.6  # Measured: play, pause and seek take up to 0.5 seconds to show up
+POTPLAYER_SEEK_TIMEOUT = 2.0
+POTPLAYER_MAX_KEYFRAME_INTERVAL = 30000  # Milliseconds
+POTPLAYER_NEWFILE_SETTLE_TIMEOUT = 3.0
+POTPLAYER_NEWFILE_ENFORCE_TIME = 1.5
+POTPLAYER_SEEK_LANDING_MARGIN = 300  # Milliseconds; exact seeks land within a frame, stale time refreshes on the old timeline
 MPV_NEWFILE_IGNORE_TIME = 1
 MPV_SENDMESSAGE_COOLDOWN_TIME = 0.05
 MPV_MAX_NEWFILE_COOLDOWN_TIME = 3

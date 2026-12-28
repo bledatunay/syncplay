@@ -134,7 +134,7 @@ ko = {
     "mpv-version-error": "Syncplay는 이 버전의 mpv와 호환되지 않습니다. 다른 버전의 mpv를 사용하세요 (e.g. Git HEAD).",
     "mpv-failed-advice": "mpv를 시작할 수 없는 이유는 지원되지 않는 명령줄 인수를 사용하거나 지원되지 않는 mpv 버전 때문일 수 있습니다.",
     "player-file-open-error": "플레이어가 파일을 열지 못했습니다",
-    "player-path-error": "플레이어 경로가 제대로 설정되지 않았습니다. 지원되는 플레이어는 mpv, mpv.net, VLC, MPC-HC, MPC-BE, mplayer2 및 IINA입니다.",
+    "player-path-error": "플레이어 경로가 제대로 설정되지 않았습니다. 지원되는 플레이어는 mpv, mpv.net, VLC, MPC-HC, MPC-BE, PotPlayer, mplayer2 및 IINA입니다.",
     "hostname-empty-error": "호스트이름은 비워둘 수 없습니다",
     "empty-error": "{}은(는) 비워 둘 수 없습니다",  # Configuration
     "media-player-error": "미디어 플레이어 오류: \"{}\"",  # Error line
@@ -145,7 +145,7 @@ ko = {
 
     "unable-to-start-client-error": "클라이언트를 시작할 수 없습니다",
 
-    "player-path-config-error": "플레이어 경로가 제대로 설정되지 않았습니다. 지원되는 플레이어는 mpv, mpv.net, VLC, MPC-HC, MPC-BE, mplayer2 및 IINA입니다.",
+    "player-path-config-error": "플레이어 경로가 제대로 설정되지 않았습니다. 지원되는 플레이어는 mpv, mpv.net, VLC, MPC-HC, MPC-BE, PotPlayer, mplayer2 및 IINA입니다.",
     "no-file-path-config-error": "플레이어를 시작하기 전에 파일을 선택해야 합니다",
     "no-hostname-config-error": "호스트이름은 비워둘 수 없습니다",
     "invalid-port-config-error": "포트가 유효해야 합니다",
@@ -407,7 +407,7 @@ ko = {
 
     "edit-rooms-tooltip": "방 목록을 편집합니다.",
 
-    "executable-path-tooltip": "선택한 지원 미디어 플레이어(mpv, mpv.net, VLC, MPC-HC/BE, mplayer2 또는 IINA)의 위치입니다.",
+    "executable-path-tooltip": "선택한 지원 미디어 플레이어(mpv, mpv.net, VLC, MPC-HC/BE, PotPlayer, mplayer2 또는 IINA)의 위치입니다.",
     "media-path-tooltip": "열려는 비디오 또는 스트림의 위치입니다. mplayer2에 필요합니다.",
     "player-arguments-tooltip": "이 미디어 플레이어에 전달할 추가 명령줄 인수/스위치입니다.",
     "mediasearcdirectories-arguments-tooltip": "Syncplay가 미디어 파일을 검색할 디렉터리, 예: 클릭하여 전환 기능을 사용할 때. Syncplay는 하위 폴더를 재귀적으로 살펴봅니다.",

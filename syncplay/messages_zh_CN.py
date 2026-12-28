@@ -134,7 +134,7 @@ zh_CN = {
     "mpv-version-error": "Syncplay与此版本的mpv不兼容。请使用其他版本的mpv（例如：Git HEAD）。",
     "mpv-failed-advice": "mpv不能启动的原因可能是由于使用了不支持的命令行参数或不支持的mpv版本。",
     "player-file-open-error": "播放器打开文件失败",
-    "player-path-error": "播放器路径设置不正确。支持的播放器有：mpv、mpv.net、VLC、MPC-HC、MPC-BE、mplayer2和IINA。",
+    "player-path-error": "播放器路径设置不正确。支持的播放器有：mpv、mpv.net、VLC、MPC-HC、MPC-BE、PotPlayer、mplayer2和IINA。",
     "hostname-empty-error": "主机名不能是空的",
     "empty-error": "{}不能是空的",  # Configuration
     "media-player-error": "媒体播放器错误：\"{}\"",  # Error line
@@ -145,7 +145,7 @@ zh_CN = {
 
     "unable-to-start-client-error": "无法启动客户端",
 
-    "player-path-config-error": "播放器路径设置不正确。支持的播放器有：mpv、mpv.net、VLC、MPC-HC、MPC-BE、mplayer2和IINA。",
+    "player-path-config-error": "播放器路径设置不正确。支持的播放器有：mpv、mpv.net、VLC、MPC-HC、MPC-BE、PotPlayer、mplayer2和IINA。",
     "no-file-path-config-error": "在启动播放器之前，必须选择要播放的文件",
     "no-hostname-config-error": "主机名不能是空的",
     "invalid-port-config-error": "端口无效",
@@ -408,7 +408,7 @@ zh_CN = {
 
     "edit-rooms-tooltip": "编辑房间列表。",
 
-    "executable-path-tooltip": "您选择的播放器的位置（目前仅支持mpv、mpv.net、VLC、MPC-HC/BE、mplayer2或IINA）。",
+    "executable-path-tooltip": "您选择的播放器的位置（目前仅支持mpv、mpv.net、VLC、MPC-HC/BE、PotPlayer、mplayer2或IINA）。",
     "media-path-tooltip": "要打开的视频或媒体流的位置。如果您使用mplayer2，该项为必填项。",
     "player-arguments-tooltip": "额外的命令行参数/开关，以传递给该媒体播放器。",
     "mediasearcdirectories-arguments-tooltip": "Syncplay将搜索媒体文件的目录，例如，当你使用点击切换功能时。Syncplay将通过子文件夹进行递归搜索。",
